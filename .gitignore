@@ -1,0 +1,11 @@
+node_modules/
+.nuxt/
+.output/
+.vercel/
+.env
+.env.*
+.admin.env
+!.env.example
+!.admin.env.example
+coverage/
+*.log

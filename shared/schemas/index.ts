@@ -26,6 +26,10 @@ export const registrationSchema = z.object({
   sales_id: z.uuid().nullable().default(null), bdm_id: z.uuid().nullable().default(null),
   message: z.string().trim().max(2000).default(''), idempotency_key: z.uuid(),
 });
+export const adminRegistrationSchema = registrationSchema.omit({ idempotency_key:true }).extend({
+  status: z.enum(['confirmed','waitlisted','cancelled','attended']),
+  notes: z.string().trim().max(3000).default(''),
+});
 export const reportPageSchema = z.object({
   title: z.string().trim().min(3).max(150),
   slug: z.string().trim().min(3).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),

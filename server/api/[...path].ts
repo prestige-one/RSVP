@@ -2,7 +2,34 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { getCountryCallingCode, isSupportedCountry, parsePhoneNumberFromString } from 'libphonenumber-js/min';
 import type { CountryCode } from 'libphonenumber-js';
-import { eventSchema, registrationSchema, reportPageSchema, normalizeCompany, csvCell } from '../../shared/schemas';
+import { eventSchema, registrationSchema, adminRegistrationSchema, reportPageSchema, normalizeCompany, csvCell } from '../../shared/schemas';
+
+const idListSchema = z.object({ ids:z.array(z.uuid()).min(1).max(100) }).transform(value => [...new Set(value.ids)]);
+
+async function removeEvents(ids: string[]) {
+  const client = await db().connect();
+  try {
+    await client.query('BEGIN');
+    const existing = await client.query('SELECT id,title FROM events WHERE id=ANY($1::uuid[]) FOR UPDATE', [ids]);
+    if (existing.rowCount !== ids.length) throw createError({ statusCode:404, statusMessage:'One or more events no longer exist.' });
+    const registrations = await client.query('SELECT count(*)::int AS n FROM registrations WHERE event_id=ANY($1::uuid[])', [ids]);
+    const reportPages = await client.query('SELECT DISTINCT report_page_id FROM report_page_events WHERE event_id=ANY($1::uuid[])', [ids]);
+    await client.query('DELETE FROM audit_log WHERE event_id=ANY($1::uuid[])', [ids]);
+    await client.query('DELETE FROM registrations WHERE event_id=ANY($1::uuid[])', [ids]);
+    await client.query('DELETE FROM report_page_events WHERE event_id=ANY($1::uuid[])', [ids]);
+    await client.query('DELETE FROM event_access WHERE event_id=ANY($1::uuid[])', [ids]);
+    await client.query('DELETE FROM events WHERE id=ANY($1::uuid[])', [ids]);
+    const reportIds = reportPages.rows.map(row => row.report_page_id);
+    if (reportIds.length) await client.query('DELETE FROM report_pages p WHERE p.id=ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM report_page_events x WHERE x.report_page_id=p.id)', [reportIds]);
+    await client.query('COMMIT');
+    return { ok:true, deleted:ids.length, registrations:registrations.rows[0].n };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
 
 export default defineEventHandler(async event => {
   const path = (getRouterParam(event, 'path') || '').split('/');
@@ -209,12 +236,23 @@ export default defineEventHandler(async event => {
             await client.query('COMMIT');return { id,report_slug:reportInput?.slug||null };
           } catch(err){await client.query('ROLLBACK');throw err;} finally{client.release();}
         }
+        if (path.length === 2 && method === 'DELETE') {
+          await admin(event);
+          return await removeEvents(idListSchema.parse(await readBody(event)));
+        }
         const id = parseId(path[2]);
         await eventAccess(event, id, method !== 'GET');
         if (path.length === 3 && method === 'GET') {
-          const { rows } = await db().query("SELECT e.*,COALESCE((SELECT json_agg(json_build_object('id',p.id,'slug',p.slug,'title',p.title,'active',p.active) ORDER BY p.created_at DESC) FROM report_pages p JOIN report_page_events x ON x.report_page_id=p.id WHERE x.event_id=e.id),'[]') AS report_pages FROM events e WHERE e.id=$1", [id]);
-          if (!rows[0]) throw createError({ statusCode: 404, statusMessage: 'Event not found.' });
-          return rows[0];
+          const [eventResult,staffResult] = await Promise.all([
+            db().query("SELECT e.*,COALESCE((SELECT json_agg(json_build_object('id',p.id,'slug',p.slug,'title',p.title,'active',p.active) ORDER BY p.created_at DESC) FROM report_pages p JOIN report_page_events x ON x.report_page_id=p.id WHERE x.event_id=e.id),'[]') AS report_pages FROM events e WHERE e.id=$1", [id]),
+            db().query('SELECT id,name,kind,team FROM staff WHERE active=true AND is_team_lead=false ORDER BY kind,team,name'),
+          ]);
+          if (!eventResult.rows[0]) throw createError({ statusCode: 404, statusMessage: 'Event not found.' });
+          return { ...eventResult.rows[0], staff:staffResult.rows };
+        }
+        if (path.length === 3 && method === 'DELETE') {
+          await admin(event);
+          return await removeEvents([id]);
         }
         if (path.length === 3 && method === 'PUT') {
           const input = eventSchema.parse(await readBody(event));
@@ -243,9 +281,27 @@ export default defineEventHandler(async event => {
         }
         if (path[3] === 'activity' && method === 'GET') return (await db().query('SELECT a.action,a.details,a.created_at,u.name FROM audit_log a LEFT JOIN users u ON a.user_id=u.id WHERE a.event_id=$1 ORDER BY a.id DESC LIMIT 100',[id])).rows;
       }
+      if (path[1] === 'entries' && method === 'DELETE') {
+        const ids = path[2] ? [parseId(path[2])] : idListSchema.parse(await readBody(event));
+        const found = await db().query('SELECT id,event_id,reference FROM registrations WHERE id=ANY($1::uuid[])', [ids]);
+        if (found.rowCount !== ids.length) throw createError({statusCode:404,statusMessage:'One or more registrations no longer exist.'});
+        const eventIds = [...new Set<string>(found.rows.map(row => row.event_id))];
+        for (const eventId of eventIds) await eventAccess(event,eventId,true);
+        const client = await db().connect();
+        try {
+          await client.query('BEGIN');
+          const removed = await client.query('DELETE FROM registrations WHERE id=ANY($1::uuid[]) RETURNING event_id,reference', [ids]);
+          for (const eventId of eventIds) {
+            const references = removed.rows.filter(row => row.event_id === eventId).map(row => row.reference);
+            await client.query('INSERT INTO audit_log(user_id,event_id,action,details) VALUES($1,$2,$3,$4)', [actor.id,eventId,references.length === 1 ? 'Registration deleted' : 'Registrations deleted',JSON.stringify({ count:references.length, references })]);
+          }
+          await client.query('COMMIT');
+          return {ok:true,deleted:removed.rowCount};
+        } catch(err) { await client.query('ROLLBACK'); throw err; } finally { client.release(); }
+      }
       if (path[1] === 'entries' && method === 'PATCH') {
         const id = parseId(path[2]);
-        const input = z.object({ status:z.enum(['confirmed','waitlisted','cancelled','attended']), notes:z.string().max(3000) }).parse(await readBody(event));
+        const input = adminRegistrationSchema.parse(await readBody(event));
         const found = await db().query('SELECT event_id FROM registrations WHERE id=$1',[id]);
         if (!found.rows[0]) throw createError({statusCode:404,statusMessage:'Entry not found.'});
         const eventId = found.rows[0].event_id;
@@ -253,13 +309,33 @@ export default defineEventHandler(async event => {
         const client = await db().connect();
         try {
           await client.query('BEGIN');
-          const {rows: events} = await client.query('SELECT capacity FROM events WHERE id=$1 FOR UPDATE',[eventId]);
+          const {rows: events} = await client.query('SELECT capacity,max_guests,required_fields FROM events WHERE id=$1 FOR UPDATE',[eventId]);
           const {rows: entries} = await client.query('SELECT * FROM registrations WHERE id=$1 FOR UPDATE',[id]);
+          if (input.guest_count > events[0].max_guests) throw createError({statusCode:400,statusMessage:`Maximum ${events[0].max_guests} attendees per registration.`});
+          for (const field of events[0].required_fields) {
+            const value = field === 'company' ? input.company : field === 'sales' ? input.sales_id : field === 'bdm' ? input.bdm_id : input[field as keyof typeof input];
+            if (!value) throw createError({statusCode:400,statusMessage:`Please complete ${field}.`});
+          }
+          const requestedCountry=input.phone_country_iso as CountryCode;
+          if(!isSupportedCountry(requestedCountry)) throw createError({statusCode:400,statusMessage:'Select a valid phone country.'});
+          const parsedPhone=input.phone ? (input.phone.startsWith('+')?parsePhoneNumberFromString(input.phone):parsePhoneNumberFromString(input.phone,requestedCountry)) : undefined;
+          if(input.phone&&(!parsedPhone||!parsedPhone.isValid())) throw createError({statusCode:400,statusMessage:'Enter a valid phone number for the selected country.'});
+          const phoneCountryIso=(parsedPhone?.country||requestedCountry) as CountryCode;
+          const phoneCountryCode=`+${parsedPhone?.countryCallingCode||getCountryCallingCode(phoneCountryIso)}`;
+          for (const kind of ['sales','bdm'] as const) {
+            const staffId=input[`${kind}_id`];
+            if (staffId) {
+              const match=await client.query('SELECT 1 FROM staff WHERE id=$1 AND kind=$2 AND active=true AND is_team_lead=false',[staffId,kind]);
+              if(!match.rowCount) throw createError({statusCode:400,statusMessage:`Select an active ${kind.toUpperCase()} representative.`});
+            }
+          }
           if (['confirmed','attended'].includes(input.status)) {
             const {rows: seats} = await client.query("SELECT COALESCE(sum(guest_count),0)::int AS n FROM registrations WHERE event_id=$1 AND id<>$2 AND status IN ('confirmed','attended')",[eventId,id]);
-            if (events[0].capacity && seats[0].n + entries[0].guest_count > events[0].capacity) throw createError({statusCode:409,statusMessage:'This change would exceed event capacity.'});
+            if (events[0].capacity && seats[0].n + input.guest_count > events[0].capacity) throw createError({statusCode:409,statusMessage:'This change would exceed event capacity.'});
           }
-          await client.query('UPDATE registrations SET status=$2,notes=$3,updated_at=now() WHERE id=$1',[id,input.status,input.notes]);
+          let companyId=null;
+          if(input.company){const company=await client.query('INSERT INTO companies(id,name,normalized_name) VALUES($1,$2,$3) ON CONFLICT(normalized_name) DO UPDATE SET normalized_name=EXCLUDED.normalized_name RETURNING id',[randomUUID(),input.company,normalizeCompany(input.company)]);companyId=company.rows[0].id;}
+          await client.query('UPDATE registrations SET name=$2,email=$3,phone=$4,phone_country_iso=$5,phone_country_code=$6,company_id=$7,company_name=$8,attendee_type=$9,sales_id=$10,bdm_id=$11,guest_count=$12,message=$13,status=$14,notes=$15,updated_at=now() WHERE id=$1',[id,input.name,input.email,parsedPhone?.number||'',phoneCountryIso,phoneCountryCode,companyId,input.company,input.attendee_type,input.sales_id,input.bdm_id,input.guest_count,input.message,input.status,input.notes]);
           await client.query('INSERT INTO audit_log(user_id,event_id,action,details) VALUES($1,$2,$3,$4)',[actor.id,eventId,'Registration updated',JSON.stringify({reference:entries[0].reference,from:entries[0].status,to:input.status})]);
           await client.query('COMMIT'); return {ok:true};
         } catch(err) { await client.query('ROLLBACK'); throw err; } finally { client.release(); }

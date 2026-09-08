@@ -34,16 +34,19 @@ try {
     const batch = companies.slice(i, i + 500).map(name => ({id: randomUUID(), name: name.trim(), normalized: name.trim().toLowerCase().replace(/\s+/g, ' ')})).filter(x => x.name);
     await client.query(`INSERT INTO companies(id,name,normalized_name,status) SELECT x.id::uuid,x.name,x.normalized,'approved' FROM jsonb_to_recordset($1::jsonb) AS x(id text,name text,normalized text) ON CONFLICT(normalized_name) DO NOTHING`, [JSON.stringify(batch)]);
   }
-  const staff = [
-    ['Lynn Dayekh','sales','HUSSEIN TEAM'],['Rouida Achbas','sales','HUSSEIN TEAM'],['Kamila Khayd','sales','HUSSEIN TEAM'],['Kareem','sales','HUSSEIN TEAM'],['Tatiana Gorbacheva','sales','HUSSEIN TEAM'],['Aleksandra Ziemnicka','sales','HUSSEIN TEAM'],['Floriana Vidal','sales','HUSSEIN TEAM'],['Martin Braunhuber','sales','HUSSEIN TEAM'],['Sameh Boshra','sales','HUSSEIN TEAM'],
-    ['Salah Saoula','sales','SALAH TEAM'],['Mounir Souissi','sales','SALAH TEAM'],['Ayman Belcaid','sales','SALAH TEAM'],['Ed Eshragian','sales','SALAH TEAM'],['Selamawit Abebe','sales','SALAH TEAM'],['Iness Kpudiyi','sales','SALAH TEAM'],['Emovon Efosa Ihama','sales','SALAH TEAM'],['Sara Elsokkary','sales','SALAH TEAM'],
-    ['Nurullah Sacli','sales','NURULLAH TEAM'],['Tugce Cebeci','sales','NURULLAH TEAM'],['Maedeh Javani','sales','NURULLAH TEAM'],['Katerina Ozen','sales','NURULLAH TEAM'],['Adel Ibrahim','sales','NURULLAH TEAM'],['Amina Aslam','sales','NURULLAH TEAM'],['Imane Houhou','sales','NURULLAH TEAM'],['Sameh Khaled','sales','NURULLAH TEAM'],['ANDREEA PESCARUS','sales','ANDREEA PESCARUS'],['Agam Agarwal','sales','ANDREEA PESCARUS'],['Benjamin Cinca','sales','ANDREEA PESCARUS'],['Charbel Samia','sales','ANDREEA PESCARUS'],['Magda El Mokadem','sales','ANDREEA PESCARUS'],['No Sales Person','sales',''],
-    ['Nick Young','bdm',''],['Olena Moskalenko','bdm',''],['Mervat Tourfa','bdm',''],['Muhamed Usman','bdm',''],['Emelyn G. Mesias','bdm',''],['Sayyed Mousa','bdm',''],['NO BDM Person','bdm',''],
-  ];
-  for (const [name, kind, team] of staff) {
-    await client.query('INSERT INTO staff(id,name,kind,team) VALUES($1,$2,$3,$4) ON CONFLICT(name,kind) DO NOTHING', [randomUUID(), name, kind, team]);
-  }
-  await client.query("UPDATE staff SET is_team_lead=true,team='ANDREEA PESCARUS' WHERE kind='sales' AND name='ANDREEA PESCARUS'");
+  const staff = JSON.parse(await readFile(new URL('../database/seeds/staff.json', import.meta.url), 'utf8'));
+  if (!Array.isArray(staff) || staff.some(item => !item || typeof item.name !== 'string' || !['sales','bdm'].includes(item.kind) || typeof item.team !== 'string')) throw new Error('Staff seed must contain valid name, kind and team values.');
+  const staffSeed = staff.map(item => ({
+    id: randomUUID(),
+    name: item.name.trim(),
+    kind: item.kind,
+    team: item.team.trim(),
+    is_team_lead: item.is_team_lead === true,
+  })).filter(item => item.name);
+  await client.query(`INSERT INTO staff(id,name,kind,team,is_team_lead)
+    SELECT x.id::uuid,x.name,x.kind,x.team,x.is_team_lead
+    FROM jsonb_to_recordset($1::jsonb) AS x(id text,name text,kind text,team text,is_team_lead boolean)
+    ON CONFLICT(name,kind) DO UPDATE SET team=EXCLUDED.team,is_team_lead=EXCLUDED.is_team_lead`, [JSON.stringify(staffSeed)]);
   await client.query('COMMIT');
   console.log('Database migrations, administrator and company import completed.');
 } catch (error) {

@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { randomUUID, randomBytes, scryptSync } from 'node:crypto';
+import { resolve } from 'node:path';
 import pg from 'pg';
 
 if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL in .env first.');
@@ -26,7 +27,8 @@ try {
     const hash = `${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
     await client.query('INSERT INTO users(id,email,name,password_hash) VALUES($1,$2,$3,$4)', [randomUUID(), email.trim().toLowerCase(), process.env.ADMIN_NAME || 'Administrator', hash]);
   }
-  const companies = JSON.parse(await readFile(process.env.COMPANIES_FILE || '../data/companies.json', 'utf8'));
+  const companiesFile = process.env.COMPANIES_FILE ? resolve(process.env.COMPANIES_FILE) : new URL('../data/companies.json', import.meta.url);
+  const companies = JSON.parse(await readFile(companiesFile, 'utf8'));
   if (!Array.isArray(companies) || companies.some(x => typeof x !== 'string')) throw new Error('Companies file must be an array of names.');
   for (let i = 0; i < companies.length; i += 500) {
     const batch = companies.slice(i, i + 500).map(name => ({id: randomUUID(), name: name.trim(), normalized: name.trim().toLowerCase().replace(/\s+/g, ' ')})).filter(x => x.name);

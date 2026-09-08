@@ -48,7 +48,7 @@ const contents = [
   `ADMIN_EMAIL=${adminEmail}`,
   `ADMIN_PASSWORD=${dashboardPassword}`,
   `ADMIN_NAME=${adminName}`,
-  'COMPANIES_FILE=../data/companies.json',
+  'COMPANIES_FILE=./data/companies.json',
   '',
 ].join('\n');
 await writeFile(new URL('../.env', import.meta.url), contents, { encoding:'utf8', flag:'wx', mode:0o600 });

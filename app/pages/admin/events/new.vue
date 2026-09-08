@@ -1,7 +1,8 @@
 <script setup lang="ts">
 definePageMeta({layout:'admin',middleware:'auth'});
+const {showToast}=useAdminToast();
 const reportPage=reactive({enabled:false,title:'',slug:'',password:''}); const slugTouched=ref(false);
 watch(()=>reportPage.title,value=>{if(!slugTouched.value)reportPage.slug=value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,88)+'-team';});
-async function saved(id:string){await navigateTo(`/admin/events/${id}`);}
+async function saved(id:string){showToast('Event created successfully.');await navigateTo(`/admin/events/${id}`);}
 </script>
 <template><section class="page"><NuxtLink to="/admin" class="back">← All events</NuxtLink><div class="page-heading"><div><p class="eyebrow">MAKE ROOM FOR SOMETHING GREAT</p><h1>Create an event</h1><p class="subtle">Set the details. Shape the experience. Invite your guests.</p></div></div><section class="panel team-access-setup"><label class="check"><input v-model="reportPage.enabled" type="checkbox"><span><strong>Create a password-protected team access page</strong><small>Let colleagues search, filter and export this event’s registrations without an account.</small></span></label><div v-if="reportPage.enabled" class="field-grid"><label>Access page title<input v-model="reportPage.title" required minlength="3" maxlength="150" placeholder="e.g. Broker Connect · Team registrations"></label><label>Page address<div class="input-prefix"><span>/reports/</span><input v-model="reportPage.slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="100" @input="slugTouched=true"></div></label><label>Team access code<input v-model="reportPage.password" type="password" required minlength="8" maxlength="200" autocomplete="new-password" placeholder="At least 8 characters"></label></div></section><EventsEventEditor :report-page="reportPage" @saved="saved" /></section></template>

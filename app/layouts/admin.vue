@@ -9,13 +9,16 @@ async function logout(){ await $fetch('/api/auth/logout',{method:'POST',body:{}}
       <p class="nav-caption">WORKSPACE</p>
       <nav aria-label="Main navigation">
         <NuxtLink to="/admin" class="nav-link">◫ <span>Events</span></NuxtLink>
+        <NuxtLink to="/admin/check-in" class="nav-link">⌗ <span>Check-in</span></NuxtLink>
         <NuxtLink v-if="profile?.role==='admin'" to="/admin/companies" class="nav-link">▦ <span>Companies</span></NuxtLink>
         <NuxtLink v-if="profile?.role==='admin'" to="/admin/team" class="nav-link">♙ <span>Sales & BDM</span></NuxtLink>
         <NuxtLink v-if="profile?.role==='admin'" to="/admin/reports" class="nav-link">▤ <span>Team access</span></NuxtLink>
+        <NuxtLink v-if="profile?.role==='admin'" to="/admin/settings" class="nav-link">⚙ <span>Settings</span></NuxtLink>
       </nav>
       <button class="icon-btn mobile-logout" aria-label="Sign out" title="Sign out" @click="logout">↗</button>
       <div class="sidebar-bottom"><span class="avatar">{{profile?.name?.slice(0,1)}}</span><div>{{profile?.name}}<small>{{profile?.role}}</small></div><button class="icon-btn" aria-label="Sign out" @click="logout">↗</button></div>
     </aside>
     <main class="main"><div class="workspace-top"><span>Prestige One</span><span class="subtle">Event workspace</span></div><slot /></main>
+    <AdminToastViewport />
   </div>
 </template>

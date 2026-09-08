@@ -1,0 +1,5 @@
+<script setup lang="ts">
+const route=useRoute();const {data:ticket,error}=await useFetch<any>(`/api/tickets/${route.params.token}`);const {dateLabel}=usePlatform();
+useHead({title:()=>ticket.value?`${ticket.value.reference} · ${ticket.value.title}`:'Event ticket'});
+</script>
+<template><main class="ticket-page"><section v-if="ticket" class="digital-ticket"><div class="ticket-top"><p class="eyebrow">ADMISSION PASS</p><h1>{{ticket.title}}</h1><p>{{dateLabel(ticket.starts_at,ticket.timezone)}} · {{ticket.venue}}</p></div><div class="ticket-body"><span :class="['badge',ticket.status]">{{ticket.status}}</span><h2>{{ticket.name}}</h2><dl class="detail-list"><dt>Reference</dt><dd>{{ticket.reference}}</dd><dt>Attendees</dt><dd>{{ticket.guest_count}}</dd><dt>Check-in</dt><dd>{{ticket.checked_in_at?`${ticket.checked_in_count} checked in`:'Not checked in'}}</dd></dl><p class="ticket-note">Present the QR email at the entrance. Event staff will validate it.</p></div></section><section v-else class="public-unavailable panel"><h1>Ticket unavailable</h1><p>{{error?'The ticket link is invalid or no longer active.':'Loading ticket…'}}</p></section></main></template>

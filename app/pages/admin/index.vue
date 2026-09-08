@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({layout:'admin',middleware:'auth'});
 const {data:events,error,refresh}=await useFetch<any[]>('/api/admin/events');
-const {dateLabel,profile,errorText}=usePlatform();
+const {dateLabel,profile,errorText}=usePlatform();const {showToast}=useAdminToast();
 const search=ref(''),filter=ref('all'),selectedIds=ref<string[]>([]),busy=ref(false),notice=ref(''),actionError=ref('');
 const confirmation=ref<{ids:string[];title:string;registrations:number}|null>(null);
 const filtered=computed(()=>events.value?.filter(e=>(filter.value==='all'||e.status===filter.value)&&e.title.toLowerCase().includes(search.value.toLowerCase()))||[]);
@@ -11,7 +11,7 @@ function toggleVisible(){const visible=filtered.value.map(item=>item.id);selecte
 function itemTitle(item:any){return `“${item.title}”`;}
 function requestDelete(items:any[]){confirmation.value={ids:items.map(item=>item.id),title:items.length===1?itemTitle(items[0]):`${items.length} selected events`,registrations:items.reduce((total,item)=>total+Number(item.registrations||0),0)};actionError.value='';}
 function requestSelectedDelete(){requestDelete((events.value||[]).filter(item=>selectedIds.value.includes(item.id)));}
-async function deleteEvents(){if(!confirmation.value)return;busy.value=true;actionError.value='';try{const result=await $fetch<any>('/api/admin/events',{method:'DELETE',body:{ids:confirmation.value.ids}});notice.value=`Deleted ${result.deleted} ${result.deleted===1?'event':'events'} and ${result.registrations} related ${result.registrations===1?'registration':'registrations'}.`;selectedIds.value=[];confirmation.value=null;await refresh();}catch(e){actionError.value=errorText(e);}finally{busy.value=false;}}
+async function deleteEvents(){if(!confirmation.value)return;busy.value=true;actionError.value='';try{const result=await $fetch<any>('/api/admin/events',{method:'DELETE',body:{ids:confirmation.value.ids}});selectedIds.value=[];confirmation.value=null;await refresh();showToast(`Deleted ${result.deleted} ${result.deleted===1?'event':'events'} and ${result.registrations} related ${result.registrations===1?'registration':'registrations'}.`);}catch(e){actionError.value=errorText(e);showToast(actionError.value,'error');}finally{busy.value=false;}}
 </script>
 
 <template>

@@ -6,6 +6,8 @@ export default defineEventHandler(event => {
     const origin = getHeader(event, 'origin');
     if (!origin || origin !== getRequestURL(event).origin) throw createError({ statusCode: 403, statusMessage: 'Invalid request origin.' });
     if (!(getHeader(event, 'content-type') || '').startsWith('application/json')) throw createError({ statusCode: 415, statusMessage: 'JSON request required.' });
-    if (Number(getHeader(event, 'content-length') || 0) > 65536) throw createError({ statusCode: 413, statusMessage: 'Request too large.' });
+    const requestPath=getRequestURL(event).pathname;
+    const bodyLimit=requestPath==='/api/admin/companies/import'?2_000_000:65_536;
+    if (Number(getHeader(event, 'content-length') || 0) > bodyLimit) throw createError({ statusCode:413,statusMessage:'Request too large.' });
   }
 });
